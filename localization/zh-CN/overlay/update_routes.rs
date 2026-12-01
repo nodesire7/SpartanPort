@@ -28,7 +28,7 @@ const DEFAULT_MIRRORS: [&str; 4] = [
     "https://ghfast.top",
     "https://gh-proxy.org",
     "https://ghproxy.net",
-    "https://github.moeyy.xyz",
+    "https://gh-proxy.com",
 ];
 
 /// 探测下载速度时读的前缀大小。
