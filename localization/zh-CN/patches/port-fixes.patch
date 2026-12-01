@@ -1,0 +1,131 @@
+diff --git a/gpu/shim/spartanport_overlay.cpp b/gpu/shim/spartanport_overlay.cpp
+index b1a5dc7..9facb1c 100644
+--- a/gpu/shim/spartanport_overlay.cpp
++++ b/gpu/shim/spartanport_overlay.cpp
+@@ -2416,10 +2416,10 @@ void ShaderPrefetch(float& bottom) {
+     const u32 done = prefetch_done, total = std::max(prefetch_total.load(), 1u);
+     CornerNote("##shader_prefetch", bottom, 0.35f, [&] {
+         if (done >= total) {
+-            ImGui::TextDisabled("Shader cache ready (%u)", total);
++ImGui::TextDisabled(Tr("Shader cache ready (%u)"), total);
+             return;
+         }
+-        ImGui::TextDisabled("Reading shader cache %u%% (%u/%u)", u32(u64(done) * 100 / total), done,
++        ImGui::TextDisabled(Tr("Reading shader cache %u%% (%u/%u)"), u32(u64(done) * 100 / total), done,
+                             total);
+         ImGui::ProgressBar(float(done) / float(total),
+                            ImVec2(ImGui::GetContentRegionAvail().x, 4.0f * base_scale), "");
+@@ -2434,9 +2434,9 @@ void ShaderCompiles(float& bottom) {
+     const u32 pending = compile_pending, count = compile_count;
+     CornerNote("##shader_compiles", bottom, 0.35f, [&] {
+         if (pending) {
+-            ImGui::TextDisabled("Compiling shaders (%u left)", pending);
++ImGui::TextDisabled(Tr("Compiling shaders (%u left)"), pending);
+         } else {
+-            ImGui::TextDisabled("Compiled %u new shader%s", count, count == 1 ? "" : "s");
++ImGui::TextDisabled(Tr("Compiled %u new shader%s"), count, count == 1 ? "" : "s");
+         }
+     });
+ }
+diff --git a/src/cheat_hook.h b/src/cheat_hook.h
+index 4f44b49..625ecd1 100644
+--- a/src/cheat_hook.h
++++ b/src/cheat_hook.h
+@@ -26,6 +26,16 @@ static const SpartanCheatHook spartanport_cheat_hooks[] = {
+      {0xc5,0xfa,0x11,0x83,0xd0,0x01,0,0},
+      {0xc5,0xfa,0x10,0x83,0xd0,0x01,0,0,0xc5,0xfa,0x11,0x83,0xd0,0x01,0,0},
+      {"c5 fa 5f c2 c5 fa 5d c1 c5 fa 11 83 d0 01 00 00",8}},
++    /* CUSA01740 v01.01 and builds with the same layout: the two places that store the magic bar
++     * after the vminss clamp. Same trick as above, one byte wider instruction (9 -> 18 bytes). */
++    {0x1e685,SPARTAN_CHEAT_MAGIC,9,18,
++     {0xc4,0xc1,0x7a,0x11,0x86,0xd0,0x01,0,0},
++     {0xc4,0xc1,0x7a,0x10,0x86,0xd0,0x01,0,0,0xc4,0xc1,0x7a,0x11,0x86,0xd0,0x01,0,0},
++     {"c5 fa 5f c2 c5 fa 5d c1 c4 c1 7a 11 86 d0 01 00 00",8}},
++    {0x7232a,SPARTAN_CHEAT_MAGIC,9,18,
++     {0xc4,0xc1,0x7a,0x11,0x87,0xd0,0x01,0,0},
++     {0xc4,0xc1,0x7a,0x10,0x87,0xd0,0x01,0,0,0xc4,0xc1,0x7a,0x11,0x87,0xd0,0x01,0,0},
++     {"c5 fa 5f c2 c5 fa 5d c1 c4 c1 7a 11 87 d0 01 00 00",8}},
+     {0x72d97,SPARTAN_CHEAT_ITEM,8,16,
+      {0xc5,0xfa,0x11,0x87,0xd4,0x01,0,0},
+      {0xc5,0xfa,0x10,0x87,0xd4,0x01,0,0,0xc5,0xfa,0x11,0x87,0xd4,0x01,0,0},
+diff --git a/src/orb_hook.h b/src/orb_hook.h
+index 9eb6b24..e8551cc 100644
+--- a/src/orb_hook.h
++++ b/src/orb_hook.h
+@@ -7,7 +7,12 @@
+ 
+ /* The red orb setter (image offset 0x6a9f0 in the reference build) and its three callers that
+  * add gains, found by signature in any build; each call must still target the setter. */
+-static const SpartanSignature spartanport_orb_setter_site = {"55 48 89 e5 c5 fa 5d 05 ?? ?? ?? ?? c5 fa 11 87 e8 01 00 00", 0};
++/* The setter comes in two spellings: CUSA01623 v01.02 clamps with vminss f3 0f 5d,
++ * CUSA01740 v01.01 loads a table value with vmovss f3 0f 10 (checked in the eboot). */
++static const SpartanSignature spartanport_orb_setter_sites[] = {
++    {"55 48 89 e5 c5 fa 5d 05 ?? ?? ?? ?? c5 fa 11 87 e8 01 00 00", 0},
++    {"55 48 89 e5 c5 fa 10 05 ?? ?? ?? ?? c5 fa 11 87 e8 01 00 00", 0},
++};
+ static const SpartanSignature spartanport_orb_call_sites[3] = {
+     {"48 89 df e8 ?? ?? ?? ?? c4 e1 fa 2c 75 f0 bf 04 00 00 00", 3},
+     {"c4 e1 fa 2a c8 c5 fa 58 c1 e8 ?? ?? ?? ?? 8b b3 44 01 00 00", 9},
+@@ -25,7 +30,11 @@ static inline void spartanport_orb_build_stub(unsigned char code[26], uintptr_t
+ /* The setter's offset with its three call sites in calls[], or UINT64_MAX when the code is not
+  * found or a call does not reach the setter. */
+ static inline uint64_t spartanport_orb_find(const unsigned char *image, uint64_t size, uint64_t calls[3]) {
+-    const uint64_t setter = spartanport_signature_find(image, size, &spartanport_orb_setter_site);
++    uint64_t setter = UINT64_MAX;
++    for (unsigned i = 0; i < sizeof(spartanport_orb_setter_sites) / sizeof(spartanport_orb_setter_sites[0]); ++i) {
++        setter = spartanport_signature_find(image, size, &spartanport_orb_setter_sites[i]);
++        if (setter != UINT64_MAX) break;
++    }
+     if (setter == UINT64_MAX) return UINT64_MAX;
+     for (unsigned i = 0; i < 3; ++i) {
+         calls[i] = spartanport_signature_find(image, size, &spartanport_orb_call_sites[i]);
+diff --git a/src/probe.c b/src/probe.c
+index b169561..eb1fb3c 100644
+--- a/src/probe.c
++++ b/src/probe.c
+@@ -435,15 +435,21 @@ static void install_cheats(Segment *segments, uint64_t count, uint64_t size) {
+     const char *names[] = {"health", "magic", "item meter", "Rage of Sparta", "red orbs",
+                            "Very Hard unlock", "infinite double jumps"};
+     uint64_t at[SPARTAN_CHEAT_HOOK_COUNT];
+-    for (unsigned i = 0; i < SPARTAN_CHEAT_HOOK_COUNT; ++i)
+-        at[i] = spartanport_signature_find(image, size, &spartanport_cheat_hooks[i].site);
++    /* A cheat may list several alternative sites (the same value stored in more than one place
++     * depending on the build): every site that matches is patched, and one match is enough. */
++    unsigned use[SPARTAN_CHEAT_HOOK_COUNT] = {0};
++    for (unsigned i = 0; i < SPARTAN_CHEAT_HOOK_COUNT; ++i) {
++        const SpartanCheatHook *hook = &spartanport_cheat_hooks[i];
++        at[i] = spartanport_signature_find(image, size, &hook->site);
++        if (at[i] == UINT64_MAX || !mapped(segments, count, at[i], hook->length) ||
++            !spartanport_cheat_signature_match(hook, image + at[i], size - at[i])) continue;
++        use[i] = 1;
++    }
+     for (unsigned id = 0; id < SPARTAN_CHEAT_COUNT; ++id) {
+-        int valid = 1;
++        int valid = 0;
+         for (unsigned i = 0; i < SPARTAN_CHEAT_HOOK_COUNT; ++i) {
+             const SpartanCheatHook *hook = &spartanport_cheat_hooks[i];
+-            if (hook->id != id) continue;
+-            if (at[i] == UINT64_MAX || !mapped(segments, count, at[i], hook->length) ||
+-                !spartanport_cheat_signature_match(hook, image + at[i], size - at[i])) valid = 0;
++            if (hook->id == id && use[i]) valid = 1;
+         }
+         if (!valid) {
+             printf("Cheats: %s unavailable (code not found in this eboot.bin)\n", names[id]);
+@@ -453,7 +459,7 @@ static void install_cheats(Segment *segments, uint64_t count, uint64_t size) {
+         int32_t relative[SPARTAN_CHEAT_HOOK_COUNT] = {0};
+         for (unsigned i = 0; i < SPARTAN_CHEAT_HOOK_COUNT; ++i) {
+             const SpartanCheatHook *hook = &spartanport_cheat_hooks[i];
+-            if (hook->id != id) continue;
++            if (hook->id != id || !use[i]) continue;
+             unsigned char *stub = stubs + i * 256;
+             int64_t delta = (int64_t)(uintptr_t)stub - (int64_t)(uintptr_t)(image + at[i] + 5);
+             if (delta < INT32_MIN || delta > INT32_MAX) { valid = 0; break; }
+@@ -468,7 +474,7 @@ static void install_cheats(Segment *segments, uint64_t count, uint64_t size) {
+         protect(stubs, page_size, 5);
+         for (unsigned i = 0; i < SPARTAN_CHEAT_HOOK_COUNT; ++i) {
+             const SpartanCheatHook *hook = &spartanport_cheat_hooks[i];
+-            if (hook->id != id) continue;
++            if (hook->id != id || !use[i]) continue;
+             image[at[i]] = 0xe9;
+             memcpy(image + at[i] + 1, &relative[i], 4);
+             memset(image + at[i] + 5, 0x90, hook->length - 5);
