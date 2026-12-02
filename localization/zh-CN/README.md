@@ -24,6 +24,7 @@ localization/zh-CN/
 ├─ build/
 │  ├─ apply.py        把汉化/作者信息/多代理更新写进上游 checkout
 │  ├─ build-port.sh   在 MSYS2 CLANG64 里编 probe（补两个本机工具链的编译宏）
+│  ├─ build-launcher.bat 用 MSVC 编启动器（避开 GNU 工具链和 MSYS2 的 link.exe）
 │  ├─ make_qr.py      离线生成网盘二维码（overlay/netdisk-qr.png）
 │  ├─ package.py      把编译产物装进官方 3.2.1 包，产出可发布的 zip
 │  ├─ verify.py       核对发布版：官方文件齐全 + 每个导入都能在包里找到
@@ -47,8 +48,8 @@ python localization\zh-CN\build\apply.py ..\spartanport-build
 # 3. 编译移植版（MSYS2 CLANG64）
 bash localization\zh-CN\build\build-port.sh
 
-# 4. 编译启动器（PowerShell，在 launcher-rust 里）
-cd launcher-rust; cargo build --release --locked; cd ..
+# 4. 编译启动器（PowerShell 或双击，脚本会自己找 VS 2022 并切到 MSVC 工具链）
+localization\zh-CN\build\build-launcher.bat
 
 # 5. 打包（官方 3.2.1 包按公布校验和校验后，只换两个程序 + 它们依赖的 DLL）
 python localization\zh-CN\build\package.py
