@@ -161,7 +161,26 @@ def apply_branding(checkout: Path) -> None:
 
     advanced = checkout / ADVANCED_RS
     page = read(advanced)
+    # 二维码的 Handle 只在第一次用到时创建，之后每帧复用：`view` 每帧都会跑，如果每次都
+    # `Handle::from_bytes`，iced 就每帧重新上传一张纹理，画面会一直闪。home.rs 的 key art
+    # 也是这么缓存的。
     # 图片由 `include_bytes!` 内嵌，路径相对于 advanced.rs：pages -> ui -> src -> launcher-rust。
+    qr_helper = f"""/// 网盘二维码。纹理只上传一次，之后复用同一个 Handle。
+fn netdisk_qr() -> iced::widget::image::Handle {{
+    static QR: std::sync::OnceLock<iced::widget::image::Handle> = std::sync::OnceLock::new();
+    QR.get_or_init(|| {{
+        iced::widget::image::Handle::from_bytes(&include_bytes!("../../../assets/{QR_ASSET}")[..])
+    }})
+    .clone()
+}}
+
+"""
+    page = replace_once(
+        page,
+        "pub fn view(state: &State) -> Element<'_, Message> {\n",
+        qr_helper + "pub fn view(state: &State) -> Element<'_, Message> {\n",
+        "高级页 view 的签名",
+    )
     qr_block = f"""    // 汉化与作者信息（本分支添加；上游没有这一块）
     page = page
         .push(section(state.rtl, "汉化"))
@@ -177,10 +196,7 @@ def apply_branding(checkout: Path) -> None:
             .align_y(Center),
         )
         .push(
-            iced::widget::image(iced::widget::image::Handle::from_bytes(
-                &include_bytes!("../../../assets/{QR_ASSET}")[..],
-            ))
-            .width(iced::Length::Fixed(168.0)),
+            iced::widget::image(netdisk_qr()).width(iced::Length::Fixed(168.0)),
         );
 
 """
@@ -198,6 +214,26 @@ def apply_branding(checkout: Path) -> None:
     (checkout / ASSETS).mkdir(parents=True, exist_ok=True)
     (checkout / ASSETS / QR_ASSET).write_bytes(qr.read_bytes())
     print(f"作者信息：{CREDIT_LINE} + 网盘入口与二维码")
+
+
+SNAPSHOTS = "launcher-rust/snapshots"
+
+
+def apply_snapshots(checkout: Path) -> None:
+    """高级页多了「汉化」一栏，像素快照自然和上游不同，用本分支的参考图覆盖。
+
+    上游的快照测试（`cargo test --test ui_snapshots`）只在 Windows 上比对像素，参考图是
+    本机字体渲染出来的；换机器时要重新生成，否则这一页会因为字体差异而报错。
+    """
+    source = HERE.parent / "snapshots"
+    files = sorted(source.glob("advanced-*.png"))
+    if not files:
+        raise SystemExit(f"缺少高级页快照参考图：{source}")
+    target = checkout / SNAPSHOTS
+    target.mkdir(parents=True, exist_ok=True)
+    for file in files:
+        (target / file.name).write_bytes(file.read_bytes())
+    print(f"快照：高级页参考图覆盖 {len(files)} 张")
 
 
 def apply_defaults(checkout: Path) -> None:
@@ -281,6 +317,7 @@ def main() -> None:
         sys.exit(f"这不是上游 checkout：{checkout}")
     apply_update(checkout)
     apply_branding(checkout)
+    apply_snapshots(checkout)
     apply_defaults(checkout)
     apply_port_translations(checkout)
     apply_port_fixes(checkout)

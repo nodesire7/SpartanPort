@@ -1,2 +1,3 @@
 # 二维码是二进制，别让 git 按文本处理（上游的 *.png 通配被本地忽略规则挡掉了，这里显式声明）。
 overlay/*.png binary
+snapshots/*.png binary
