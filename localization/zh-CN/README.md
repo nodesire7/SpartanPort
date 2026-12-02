@@ -25,7 +25,9 @@ localization/zh-CN/
 │  ├─ apply.py        把汉化/作者信息/多代理更新写进上游 checkout
 │  ├─ build-port.sh   在 MSYS2 CLANG64 里编 probe（补两个本机工具链的编译宏）
 │  ├─ make_qr.py      离线生成网盘二维码（overlay/netdisk-qr.png）
-│  └─ package.py      把编译产物装进官方 3.2.1 包，产出可发布的 zip
+│  ├─ package.py      把编译产物装进官方 3.2.1 包，产出可发布的 zip
+│  ├─ verify.py       核对发布版：官方文件齐全 + 每个导入都能在包里找到
+│  └─ winbin.py       读 PE 导入表、判断系统 DLL（打包和校验共用）
 ├─ data/port-zh.json  游戏内菜单的中文条目（按英文原文合并进 ChineseText 表）
 ├─ overlay/
 │  ├─ update_routes.rs 多 GitHub 代理：检查更新、下载、校验和
@@ -48,8 +50,11 @@ bash localization\zh-CN\build\build-port.sh
 # 4. 编译启动器（PowerShell，在 launcher-rust 里）
 cd launcher-rust; cargo build --release --locked; cd ..
 
-# 5. 打包（官方 3.2.1 包按公布校验和校验后，只换两个程序）
+# 5. 打包（官方 3.2.1 包按公布校验和校验后，只换两个程序 + 它们依赖的 DLL）
 python localization\zh-CN\build\package.py
+
+# 6. 自检：官方文件齐全、每个导入都能在包里找到
+python localization\zh-CN\build\verify.py dist\stage\spartanport-windows
 ```
 
 产物在 `dist/`：`GBTGame-战神3-汉化版-3.2.1.zip` 和同名 `.sha256`。
@@ -70,15 +75,19 @@ python localization\zh-CN\build\package.py
 $env:SPARTAN_GITHUB_MIRRORS = "https://ghfast.top,https://gh-proxy.org"
 ```
 
-## 本机工具链的两个坑
+## 本机工具链的三个坑
 
-`build-port.sh` 已经处理好，这里记下来免得下次又踩：
+`build-port.sh` / `package.py` 已经处理好，这里记下来免得下次又踩：
 
 1. MSYS2 的 libc++ 19 仍把 `std::jthread` / `std::stop_token` 标成实验特性，3.2.1 的纹理
    缓存和绘制管线用到了，所以要 `-D_LIBCPP_ENABLE_EXPERIMENTAL`。
 2. 本机 mingw-w64 头文件默认 `_WIN32_WINNT=0x0603`，而 `IOFile::GetFileMapping` 用了
    `CreateFileMapping2`（Windows 10 1809+ 才声明），所以要
    `-D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A000006`。
+3. **重编 probe 必须连它链接的 DLL 一起发。** 本机 MSYS2 的 FFmpeg 是 7.x
+   （`avcodec-61`），上游 CI 的是 8.x（`avcodec-63`）；只换 `bin\spartanport-probe.exe`
+   而留官方 DLL，启动就会弹「找不到 avcodec-61.dll」且关不掉。`package.py` 按 probe 的
+   PE 导入表递归收集全部非系统 DLL，清掉官方包里对不上的旧版本，缺一个就报错不打包。
 
 CMake 只在第一次配置时读 `CXXFLAGS`，所以脚本会在宏变化时丢掉 `out/gpu` 重新配置。
 

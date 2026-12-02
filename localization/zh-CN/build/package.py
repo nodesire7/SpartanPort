@@ -1,23 +1,25 @@
-"""把本分支编译出来的两个程序装进官方 3.2.1 发布包，产出可直接分发的 zip。
+"""把本分支编译出来的程序装进官方 3.2.1 发布包，产出可直接分发的 zip。
 
-只替换真正重编过的文件，其余（DLL、fsr4_shaders、XeSS、补丁表、文档、授权）原样取自官方
-包，并先按官方公布的 SHA-256 校验一遍。这样发布里的支撑文件与上游逐字节一致，不会因为本地
-少拉一个模型或 SDK 就发出一个坏包。
+以官方包为底座（先按公布的 SHA-256 校验），只替换真正重编过的程序；但**依赖的 DLL 必须跟着
+probe 走**：本机的 MSYS2 与上游 CI 的 FFmpeg/图形栈版本不同（例如 avcodec-61 对 avcodec-63），
+只换 probe 不换 DLL 会让它一启动就报「找不到 xxx.dll」。所以这里像上游
+`packaging/windows/package.sh` 一样，从 probe 的 PE 导入表递归求出全部非系统 DLL，一起装进
+`bin\\`，并清掉官方包里用不上的旧 DLL。
 
 用法::
 
-    python package.py                       # 用默认路径
+    python package.py
     python package.py --official <zip> --probe <exe> --launcher <exe> --out <dir>
 """
 
 import argparse
-import hashlib
-import json
 import shutil
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
+
+from winbin import RUNTIME_ONLY, is_system, pe_imports, sha256
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -28,6 +30,8 @@ VERSION = "3.2.1"
 RELEASE_TAG = f"zh-CN-v{VERSION}"
 PACKAGE_NAME = f"GBTGame-战神3-汉化版-{VERSION}"
 
+MINGW_BIN = Path(r"F:\Soft\MSYS2\clang64\bin")
+
 NOTE = f"""GBTGame 战神3 PC版 汉化版 · SpartanPort {VERSION}
 ========================================================
 
@@ -37,11 +41,11 @@ NOTE = f"""GBTGame 战神3 PC版 汉化版 · SpartanPort {VERSION}
 这个包是什么
 ------------
 官方 SpartanPort {VERSION}（windows-v{RELEASE_TAG}）+ 本分支的汉化和修复。
-除了下面列出的两个程序，其余文件与官方 windows-v{VERSION} 发布包逐字节一致。
+启动器、移植版（bin\\spartanport-probe.exe）以及它们依赖的运行库由本分支重新编译。
 
 怎么用
 ------
-1. 把本包解压到 SpartanPort 所在的游戏目录（选择游戏根目录即可）。
+1. 解压到 SpartanPort 所在的游戏目录（选择游戏根目录即可）。
 2. 运行 SpartanPort.exe。
 3. 第一次启动会重建游戏内菜单补丁，可能重建着色器缓存，短时卡顿正常。
 
@@ -51,7 +55,7 @@ NOTE = f"""GBTGame 战神3 PC版 汉化版 · SpartanPort {VERSION}
   奖杯、着色器提示等）。
 - CUSA01740 v01.01 修复：无限魔法补上钩子（日志 Cheats: magic ready），
   红魂倍率同时支持该版本的 setter 写法（日志 Red orbs: live multiplier ready）。
-- 启动器界面汉化 + 「高级 → 汉化」一栏：作者、网盘入口、网盘二维码。
+- 启动器「高级 → 汉化」一栏：作者、网盘入口、网盘二维码。
 - 更新检查默认开启，并且可以通过多个 GitHub 代理地址检查更新、下载发布包
   （镜像可访问性差的网络也能更新）。镜像顺序可用环境变量
   SPARTAN_GITHUB_MIRRORS 覆盖，逗号分隔。
@@ -76,14 +80,6 @@ God of War 是 Sony Interactive Entertainment 的商标。
 """
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def strip_debug(source: Path, target: Path) -> None:
     """和官方打包一样去掉调试信息；找不到 llvm-strip 时原样复制。"""
     llvm_strip = shutil.which("llvm-strip") or r"F:\Soft\MSYS2\clang64\bin\llvm-strip.exe"
@@ -99,6 +95,32 @@ def strip_debug(source: Path, target: Path) -> None:
     shutil.copy2(source, target)
 
 
+def bundle_dlls(executables, mingw_bin: Path, target_dir: Path) -> tuple:
+    """递归把可执行文件依赖的非系统 DLL 复制到 target_dir。
+
+    返回 (复制过的名字, 在这台机器上找不到的名字)。
+    """
+    done, pending, missing = [], list(executables), []
+    seen = set()
+    while pending:
+        binary = pending.pop()
+        for name in pe_imports(binary):
+            key = name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            if is_system(name):
+                continue
+            source = mingw_bin / name
+            if not source.is_file():
+                missing.append(name)
+                continue
+            shutil.copy2(source, target_dir / name)
+            done.append(name)
+            pending.append(source)
+    return done, missing
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--official", default=r"F:\Code\_upstream-3.2.1\spartanport-windows.zip")
@@ -108,12 +130,14 @@ def main() -> None:
         default=str(ROOT / "launcher-rust" / "target" / "release" / "spartanport-launcher.exe"),
     )
     parser.add_argument("--out", default=str(ROOT / "dist"))
+    parser.add_argument("--mingw-bin", default=str(MINGW_BIN))
     args = parser.parse_args()
 
     official = Path(args.official)
     probe = Path(args.probe)
     launcher = Path(args.launcher)
     dist = Path(args.out)
+    mingw_bin = Path(args.mingw_bin)
 
     for path, label in ((official, "官方包"), (probe, "probe"), (launcher, "启动器")):
         if not path.is_file():
@@ -130,11 +154,25 @@ def main() -> None:
     with zipfile.ZipFile(official) as archive:
         archive.extractall(stage)
     package = stage / "spartanport-windows"
+    bin_dir = package / "bin"
     if not (package / "SpartanPort.exe").is_file():
         sys.exit("官方包里找不到 SpartanPort.exe，布局变了")
 
     shutil.copy2(launcher, package / "SpartanPort.exe")
-    strip_debug(probe, package / "bin" / "spartanport-probe.exe")
+    strip_debug(probe, bin_dir / "spartanport-probe.exe")
+
+    # 官方包里那些和本机 MSYS2 不同版本的 DLL 必须先清掉，否则会和随包的版本混用。
+    removed = []
+    for dll in sorted(bin_dir.glob("*.dll")):
+        if dll.name.lower() not in {name.lower() for name in RUNTIME_ONLY}:
+            dll.unlink()
+            removed.append(dll.name)
+
+    bundled, missing = bundle_dlls([bin_dir / "spartanport-probe.exe"], mingw_bin, bin_dir)
+    print(f"DLL：清掉官方 {len(removed)} 个，随包带上 {len(bundled)} 个")
+    if missing:
+        sys.exit(f"这些导入在这台机器上找不到，包会跑不起来：{sorted(set(missing))}")
+
     (package / "汉化说明.txt").write_text(NOTE, encoding="utf-8", newline="\r\n")
 
     archive_path = dist / f"{PACKAGE_NAME}.zip"
