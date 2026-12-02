@@ -23,6 +23,7 @@
 localization/zh-CN/
 ├─ build/
 │  ├─ apply.py        把汉化/作者信息/多代理更新写进上游 checkout
+│  ├─ audit_zh.py     找出界面里还没有中文的字符串（含常量/闭包/自带翻译表）
 │  ├─ build-port.sh   在 MSYS2 CLANG64 里编 probe（补两个本机工具链的编译宏）
 │  ├─ build-launcher.bat 用 MSVC 编启动器（避开 GNU 工具链和 MSYS2 的 link.exe）
 │  ├─ make_qr.py      离线生成网盘二维码（overlay/netdisk-qr.png）
@@ -30,6 +31,7 @@ localization/zh-CN/
 │  ├─ verify.py       核对发布版：官方文件齐全 + 每个导入都能在包里找到
 │  └─ winbin.py       读 PE 导入表、判断系统 DLL（打包和校验共用）
 ├─ data/port-zh.json  游戏内菜单的中文条目（按英文原文合并进 ChineseText 表）
+├─ data/launcher-zh.json 启动器界面补的中文（按英文原文合并进 i18n.json 的 extra.zh）
 ├─ overlay/
 │  ├─ update_routes.rs 多 GitHub 代理：检查更新、下载、校验和
 │  └─ netdisk-qr.png   网盘二维码（构建期内嵌进启动器）
@@ -56,6 +58,9 @@ python localization\zh-CN\build\package.py
 
 # 6. 自检：官方文件齐全、每个导入都能在包里找到
 python localization\zh-CN\build\verify.py dist\stage\spartanport-windows
+
+# 7. 自检：界面上还有没有没翻的字符串（0 条才算完）
+python localization\zh-CN\build\audit_zh.py launcher-rust
 ```
 
 产物在 `dist/`：`GBTGame-战神3-汉化版-3.2.1.zip` 和同名 `.sha256`。

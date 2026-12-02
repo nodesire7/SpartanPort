@@ -1,0 +1,19 @@
+{
+ "No game button uses this input.": "这个输入没有对应的游戏按键。",
+ "Connect a controller to remap by pressing a button.": "连接手柄后，按下手柄上的按键即可重新映射。",
+ "Press the new button for {} ({})": "请为 {}（{}）按下新按键",
+ "Press any button on {}": "按下 {} 上的任意键",
+ "No controller found. Connect one and it shows up here.": "没有找到手柄。接上手柄后就会显示在这里。",
+ "{} presses more than one game button.": "{} 对应了不止一个游戏按键。",
+ "SDL does not know this controller yet. Use Set up a controller first.": "SDL 还不认识这个手柄。请先使用「设置手柄」。",
+ "Press a key or click a key to change it": "按一个键，或用鼠标点一个键来修改",
+ "Suggested dead zone: left {}%, right {}%": "建议死区：左 {}%，右 {}%",
+ "Apply": "应用",
+ "Control Profiles": "控制配置档",
+ "New profile name": "新配置档名称",
+ "Import": "导入",
+ "Export": "导出",
+ "Touchpad right opens the game's pause menu. Touchpad left (photo mode) is L1 + Touchpad right, or a button of its own if you choose one. R3+L2 always opens the port's menu. Applied when the game starts.": "触控板右侧打开游戏的暂停菜单。触控板左侧（拍照模式）是 L1 + 触控板右侧，也可以单独指定一个按键。R3+L2 始终打开移植版的菜单。游戏启动时生效。",
+ "Which button confirms choices in save/load dialogs and menu lists. Default: Cross confirms, Circle cancels. Swapped: Circle confirms, Cross cancels. Does not change gameplay or combat controls.": "在存档/读档对话框和菜单列表里用哪个键确认。默认：× 确认，○ 取消。互换：○ 确认，× 取消。不影响游戏内操作与战斗。",
+ "How far a stick must move before the game sees it. Raise it if the camera or Kratos moves by itself. 0% is the game's own stick. Applied when the game starts.": "摇杆要移动多远游戏才会响应。如果镜头或奎托斯自己会动，就把死区调大。0% 表示使用游戏原本的摇杆。游戏启动时生效。"
+}

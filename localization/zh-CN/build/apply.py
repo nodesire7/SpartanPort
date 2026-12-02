@@ -216,6 +216,29 @@ fn netdisk_qr() -> iced::widget::image::Handle {{
     print(f"作者信息：{CREDIT_LINE} + 网盘入口与二维码")
 
 
+I18N_JSON = "launcher-rust/assets/i18n.json"
+
+
+def apply_launcher(checkout: Path) -> None:
+    """补上启动器界面缺的中文（`data/launcher-zh.json`，按英文原文合并）。
+
+    上游的 `zh` 表已经很全，但控制/手柄那几页有一部分只有英文。查表顺序是
+    `extra[lang]` → 位置表 → 代码里的自带表，所以写进 `extra.zh` 一定能覆盖到，而且
+    不会碰到别的语言。
+    """
+    path = checkout / I18N_JSON
+    table = json.loads(read(path))
+    translations = json.loads(read(DATA / "launcher-zh.json"))
+
+    extra = table.setdefault("extra", {})
+    zh = dict(extra.get("zh", {}))
+    overridden = sum(1 for english in translations if english in zh)
+    zh.update(translations)
+    extra["zh"] = zh
+    write(path, json.dumps(table, ensure_ascii=False, separators=(",", ":")) + "\n")
+    print(f"启动器中文：{len(translations)} 条（覆盖已有 {overridden} 条），extra.zh 共 {len(zh)} 条")
+
+
 SNAPSHOTS = "launcher-rust/snapshots"
 
 
@@ -315,8 +338,14 @@ def main() -> None:
     checkout = Path(sys.argv[1]).resolve()
     if not (checkout / "launcher-rust/Cargo.toml").is_file():
         sys.exit(f"这不是上游 checkout：{checkout}")
+    if (checkout / ROUTES_RS).exists() or FORK_REPO in read(checkout / UPDATE_RS):
+        sys.exit(
+            f"{checkout} 已经应用过汉化，锚点会找不到。"
+            "请用干净的 checkout（git worktree 或 git checkout -- .）重新构建。"
+        )
     apply_update(checkout)
     apply_branding(checkout)
+    apply_launcher(checkout)
     apply_snapshots(checkout)
     apply_defaults(checkout)
     apply_port_translations(checkout)
