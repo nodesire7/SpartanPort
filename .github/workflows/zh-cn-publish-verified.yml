@@ -1,0 +1,87 @@
+name: Publish verified Chinese release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [zh-CN]
+    paths: [.github/workflows/zh-cn-publish-verified.yml]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: zh-cn-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: zh-CN-v3.4.0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Verify the tested source and retrieve its existing artifact
+        run: |
+          $repo = $env:GH_REPO
+          $tested = '897a8871e9ddee4b73df1049d07aae92fdc9802d'
+          $run = gh api "repos/$repo/actions/runs/52694847994" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.head_sha -ne $tested) { throw 'Unexpected tested source' }
+          $jobs = gh api "repos/$repo/actions/runs/52694847994/jobs" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Cannot inspect the validated job' }
+          foreach ($name in @('Build the official native launcher', 'Check upstream settings, updates, navigation and startup', 'Package and verify the unchanged official runtime', 'Run actions/upload-artifact@v4')) {
+            $step = @($jobs.jobs[0].steps | Where-Object name -EQ $name)
+            if ($step.Count -ne 1 -or $step[0].conclusion -ne 'success') { throw "The required validation did not pass: $name" }
+          }
+          $diff = gh api "repos/$repo/compare/$tested...$env:GITHUB_SHA" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $diff.status -ne 'ahead') { throw 'Cannot prove source ancestry' }
+          foreach ($file in $diff.files) {
+            if ($file.filename -notin @('.github/workflows/zh-cn-release.yml', '.github/workflows/zh-cn-publish-verified.yml')) { throw "Product source changed after testing: $($file.filename)" }
+          }
+          gh run download 52694847994 --name spartanport-zh-CN-3.4.0 --dir dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify the artifact and wait for the native version check
+        run: |
+          $expected = '89c7de92140897f5b131311830becdfb08858d3c821ab1f69a27a8bc9ba3478e'
+          $hash = (Get-FileHash -LiteralPath dist/spartanport-windows.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sidecar = ((Get-Content -LiteralPath dist/spartanport-windows.zip.sha256 -Raw).Trim() -split '\s+')[0]
+          if ($hash -ne $expected -or $sidecar -ne $expected) { throw 'Tested artifact SHA-256 mismatch' }
+          $report = Get-Content -LiteralPath dist/verification.json -Raw | ConvertFrom-Json
+          if (!$report.runtime_identical -or $report.player_files_in_package -or $report.sha256 -ne $expected) { throw 'Unexpected verification report' }
+          Expand-Archive -LiteralPath dist/spartanport-windows.zip -DestinationPath smoke
+          $version = Start-Process -FilePath (Resolve-Path smoke/spartanport-windows/SpartanPort.exe).Path -ArgumentList '--version' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput version.txt -RedirectStandardError version.err.txt
+          $text = Get-Content -LiteralPath version.txt -Raw
+          if ($version.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($text) -or $text.Trim() -ne 'SpartanPort 3.4.0') { throw 'The packaged launcher did not print its expected version' }
+          Write-Output $text
+      - name: Publish the complete stable update for existing launchers
+        run: |
+          $head = gh api "repos/$env:GH_REPO/branches/zh-CN" --jq '.commit.sha'
+          if ($LASTEXITCODE -or $head -ne $env:GITHUB_SHA) { throw 'The release branch moved; inspect it before publishing' }
+          $notes = @"
+          SpartanPort 3.4.0 官方上游同步汉化版。
+
+          上游作者：FelipePrado0；汉化作者：A-FEI-；网盘：https://pan.gbtgame.me/
+
+          保留上游原生 GUI、完整功能和默认设置，只补充中文、作者与网盘信息及二维码。游戏运行程序与全部 DLL 使用官方 3.4.0 原件。
+
+          修复血条和金手指明确关闭后被旧配置重新覆盖、游戏退出后启动器仍显示旧开关状态的问题，并保留其他未保存设置。已通过 1187 项自动化测试。
+
+          旧汉化版 3.2.1 可在原启动器检查更新后直接安装。更新包不携带玩家配置、存档、模组或游戏文件。手动更新请解压覆盖到 SpartanPort.exe 所在目录。
+
+          游戏内移植版菜单：F1；手柄：R3 + L2。
+          上游更新：https://github.com/FelipePrado0/SpartanPort/releases/tag/windows-v3.4.0
+          "@
+          $notes | Set-Content -LiteralPath release-notes.md -Encoding utf8NoBOM
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -eq 0) { throw 'A release already exists; inspect it before retrying' }
+          gh release create $env:RELEASE_TAG --draft --target $env:GITHUB_SHA --title 'SpartanPort 3.4.0 · 中文汉化' --notes-file release-notes.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload $env:RELEASE_TAG dist/spartanport-windows.zip dist/spartanport-windows.zip.sha256 dist/release-windows.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit $env:RELEASE_TAG --draft=false --prerelease=false --latest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
