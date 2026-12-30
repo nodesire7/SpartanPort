@@ -16,10 +16,11 @@ permissions:
 
 concurrency:
   group: zh-cn-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-and-publish:
+    if: ${{ false }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
