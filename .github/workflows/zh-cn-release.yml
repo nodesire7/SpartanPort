@@ -1,0 +1,112 @@
+name: Chinese upstream release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [zh-CN]
+    paths:
+      - localization/zh-CN/release.json
+      - localization/zh-CN/build/apply_minimal.py
+      - localization/zh-CN/build/package_minimal.py
+      - localization/zh-CN/data/launcher-zh.json
+      - .github/workflows/zh-cn-release.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zh-cn-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: localization-source
+      - name: Read the pinned official release
+        id: spec
+        run: |
+          $spec = Get-Content localization-source/localization/zh-CN/release.json -Raw | ConvertFrom-Json
+          if ($spec.upstream_commit -notmatch '^[0-9a-f]{40}$' -or $spec.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release pin' }
+          "commit=$($spec.upstream_commit)" >> $env:GITHUB_OUTPUT
+          "tag=$($spec.release_tag)" >> $env:GITHUB_OUTPUT
+          "version=$($spec.version)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          repository: FelipePrado0/SpartanPort
+          ref: ${{ steps.spec.outputs.commit }}
+          path: upstream
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream/launcher-rust
+          key: zh-cn-msvc
+      - name: Apply only translations, credits and the existing release channel
+        run: |
+          python -X utf8 localization-source/localization/zh-CN/build/apply_minimal.py upstream
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 localization-source/localization/zh-CN/build/audit_zh.py upstream/launcher-rust
+      - name: Build the official native launcher
+        working-directory: upstream/launcher-rust
+        env:
+          SPARTAN_RELEASE_TAG: ${{ steps.spec.outputs.tag }}
+        run: cargo build --release --locked --bin spartanport-launcher
+      - name: Check upstream settings, updates, navigation and startup
+        working-directory: upstream/launcher-rust
+        env:
+          SPARTAN_RELEASE_TAG: ${{ steps.spec.outputs.tag }}
+        run: |
+          cargo test --release --locked --lib
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --test ui_pages --test ui_save --test ui_navigation --test startup --test env_contract
+      - name: Package and verify the unchanged official runtime
+        run: |
+          $spec = Get-Content localization-source/localization/zh-CN/release.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Path downloads,dist -Force | Out-Null
+          $url = "https://github.com/$($spec.upstream_repo)/releases/download/$($spec.upstream_tag)/$($spec.asset)"
+          Invoke-WebRequest $url -OutFile downloads/spartanport-windows.zip
+          python -X utf8 localization-source/localization/zh-CN/build/package_minimal.py --official downloads/spartanport-windows.zip --launcher upstream/launcher-rust/target/release/spartanport-launcher.exe --output dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath dist/spartanport-windows.zip -DestinationPath smoke
+          $result = & smoke/spartanport-windows/SpartanPort.exe --version
+          if ($LASTEXITCODE -or $result -notmatch [regex]::Escape($spec.version)) { throw 'Packaged launcher did not start' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spartanport-zh-CN-${{ steps.spec.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish to the old-launcher update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.spec.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.spec.outputs.version }}
+        run: |
+          $notes = @"
+          SpartanPort $env:RELEASE_VERSION 官方上游同步汉化版。
+
+          上游作者：FelipePrado0；汉化作者：A-FEI-；网盘：https://pan.gbtgame.me/
+
+          只添加启动器中文、作者信息和网盘入口与二维码。界面、功能、默认设置和运行时均跟随上游；bin 内程序和运行库与官方包逐字节一致。
+
+          旧汉化版 3.2.1 可在原启动器检查更新后直接安装。保留配置、存档、模组、控制配置档和手柄映射。手动更新请解压覆盖到 SpartanPort.exe 所在目录。
+
+          3.4.0 游戏内移植版菜单为 F1，手柄仍为 R3 + L2。完整变化见 https://github.com/FelipePrado0/SpartanPort/releases/tag/windows-v$env:RELEASE_VERSION
+          "@
+          $notes | Set-Content -LiteralPath dist/release-notes.md -Encoding utf8NoBOM
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -eq 0) { throw 'Release already exists; do not overwrite a published build' }
+          gh release create $env:RELEASE_TAG --draft --target $env:GITHUB_SHA --title "SpartanPort $env:RELEASE_VERSION · 中文汉化" --notes-file dist/release-notes.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload $env:RELEASE_TAG dist/spartanport-windows.zip dist/spartanport-windows.zip.sha256 dist/release-windows.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit $env:RELEASE_TAG --draft=false --prerelease=false --latest

@@ -1,0 +1,10 @@
+{
+  "version": "3.4.0",
+  "upstream_tag": "windows-v3.4.0",
+  "upstream_commit": "9df3106780fb812e857cfd1eb632e70f0c0706f5",
+  "release_tag": "zh-CN-v3.4.0",
+  "upstream_repo": "FelipePrado0/SpartanPort",
+  "release_repo": "nodesire7/SpartanPort",
+  "asset": "spartanport-windows.zip",
+  "upstream_sha256": "f15046dcd0c2e1cb2d66a15122704d8b1503d388a0861c632c78a144119d2899"
+}

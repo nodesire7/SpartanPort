@@ -1,4 +1,7 @@
-# GBTGame 战神3 汉化分支（SpartanPort 3.2.1）
+# SpartanPort 上游同步汉化分支
+
+**当前构建方案见 [MINIMAL.md](MINIMAL.md)，固定版本见 [release.json](release.json)。**
+从 3.4.0 起只添加中文、作者与网盘信息；以下内容为 3.2.1 旧流程的历史记录，旧修复和旧更新实现不再进入发布包。
 
 把 SpartanPort 官方 Windows 包做成中文可用的一份发布：游戏内菜单补全中文、启动器汉化、
 补上 CUSA01740 的无限魔法/红魂倍率、加上作者与网盘信息，并让更新检查走多个 GitHub 代理。
