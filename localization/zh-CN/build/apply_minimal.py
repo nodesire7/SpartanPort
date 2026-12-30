@@ -109,8 +109,8 @@ fn localization_qr() -> iced::widget::image::Handle {
         raise ValueError('The updater changed beyond its repository address')
     # User-requested defect fix: explicit Off must not be discarded against a stale baseline.
     patch = LOCALIZATION / 'patches/toggle-persistence.patch'
-    subprocess.run(['git', 'apply', '--check', str(patch)], cwd=checkout, check=True)
-    subprocess.run(['git', 'apply', str(patch)], cwd=checkout, check=True)
+    subprocess.run(['git', 'apply', '--ignore-whitespace', '--check', str(patch)], cwd=checkout, check=True)
+    subprocess.run(['git', 'apply', '--ignore-whitespace', str(patch)], cwd=checkout, check=True)
     test = 'launcher-rust/tests/toggle_persistence.rs'
     shutil.copyfile(LOCALIZATION / 'tests/toggle_persistence.rs', checkout / test)
     after = fingerprint(checkout)
