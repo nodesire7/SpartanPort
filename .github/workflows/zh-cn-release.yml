@@ -9,6 +9,8 @@ on:
       - localization/zh-CN/build/apply_minimal.py
       - localization/zh-CN/build/package_minimal.py
       - localization/zh-CN/data/launcher-zh.json
+      - localization/zh-CN/patches/toggle-persistence.patch
+      - localization/zh-CN/tests/toggle_persistence.rs
       - .github/workflows/zh-cn-release.yml
 
 permissions:
@@ -20,7 +22,6 @@ concurrency:
 
 jobs:
   build-and-publish:
-    if: ${{ false }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -68,7 +69,7 @@ jobs:
         run: |
           cargo test --release --locked --lib
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --test ui_pages --test ui_save --test ui_navigation --test startup --test env_contract
+          cargo test --release --locked --test ui_pages --test ui_save --test ui_play --test toggle_persistence --test ui_navigation --test startup --test env_contract
       - name: Package and verify the unchanged official runtime
         run: |
           $spec = Get-Content localization-source/localization/zh-CN/release.json -Raw | ConvertFrom-Json
@@ -98,6 +99,8 @@ jobs:
           上游作者：FelipePrado0；汉化作者：A-FEI-；网盘：https://pan.gbtgame.me/
 
           只添加启动器中文、作者信息和网盘入口与二维码。界面、功能、默认设置和运行时均跟随上游；bin 内程序和运行库与官方包逐字节一致。
+
+          同时修复用户反馈的血条、金手指关闭后被旧配置重新覆盖，以及退出游戏后启动器显示旧开关状态的问题。未增加新功能，其他未保存设置继续保留。
 
           旧汉化版 3.2.1 可在原启动器检查更新后直接安装。保留配置、存档、模组、控制配置档和手柄映射。手动更新请解压覆盖到 SpartanPort.exe 所在目录。
 

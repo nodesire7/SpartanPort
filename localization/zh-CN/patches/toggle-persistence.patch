@@ -1,0 +1,185 @@
+--- a/launcher-rust/src/ui/app.rs
++++ b/launcher-rust/src/ui/app.rs
+@@ -74,6 +74,8 @@
+     /// What the files held after the last save (or at the start): Save is active while the
+     /// window differs from it (`persist::dirty`).
+     pub saved: Option<Persisted>,
++    /// Explicit INI edits and the disk values observed when the player made them.
++    pub(crate) ini_edits: std::collections::BTreeMap<String, String>,
+     /// The trophy notification sound, read from the saves folder's `custom_trophy` (#1243).
+     pub trophy_sound: TrophySound,
+     pub page: Page,
+@@ -230,6 +232,7 @@
+             paths,
+             store,
+             saved: None,
++            ini_edits: Default::default(),
+             page: Page::Home,
+             drawer: DrawerState::Closed,
+             // EaseOutQuint follows the spec's cubic-bezier(.2, .8, .2, 1) within 0.01; lilt's
+@@ -703,7 +706,9 @@
+ /// Stores a setting in the file it lives in; when its value changed, the views read from it follow
+ /// (`follow`).
+ pub fn apply_set(state: &mut State, key: &str, value: Value) -> Task<Message> {
+-    if state.store.set(key, value) {
++    let changed = state.store.set(key, value);
++    persist::record_ini_edits(state, std::iter::once(key));
++    if changed {
+         return follow(state, Cause::Keys(&[key]));
+     }
+     Task::none()
+--- a/launcher-rust/src/ui/persist.rs
++++ b/launcher-rust/src/ui/persist.rs
+@@ -179,6 +179,61 @@
+ /// Whether the window differs from the files of the last save (Save is active).
+ pub fn dirty(state: &State) -> bool {
+     state.saved.as_ref() != Some(&gather(state))
++        || state
++            .ini_edits
++            .iter()
++            .any(|(key, disk)| state.store.text(key) != *disk)
++}
++
++/// An explicit choice wins over changes from the game, including a return to the old baseline.
++/// Reading the disk happens only on a user action; drawing the Save button does no I/O.
++pub(crate) fn record_ini_edits<'a>(state: &mut State, keys: impl IntoIterator<Item = &'a str>) {
++    let disk = load_ini(&state.paths.ini_path());
++    for key in keys {
++        if !SHOWN_INI_KEYS.contains(&key) {
++            continue;
++        }
++        let value = disk
++            .values
++            .get(key)
++            .or_else(|| state.saved.as_ref().and_then(|saved| saved.ini.get(key)))
++            .cloned()
++            .unwrap_or_else(|| state.store.text(key));
++        state.ini_edits.insert(key.to_string(), value);
++    }
++}
++
++/// Read the game's final settings back without replacing pending choices made in the launcher.
++pub fn refresh_game_ini(state: &mut State) -> Task<Message> {
++    let pending = gather(state);
++    let mut disk = load_ini(&state.paths.ini_path());
++    let mut kept = BTreeSet::new();
++    for (key, value) in &pending.ini {
++        let edited = state
++            .saved
++            .as_ref()
++            .is_some_and(|saved| saved.ini.get(key) != Some(value));
++        if edited || state.ini_edits.contains_key(key) {
++            kept.insert(key.clone());
++            if let Some(observed) = state.ini_edits.get_mut(key) {
++                if let Some(actual) = disk.values.get(key) {
++                    observed.clone_from(actual);
++                }
++            }
++            disk.values.insert(key.clone(), value.clone());
++        }
++    }
++    let changed = state.store.replace(state.store.app().clone(), disk);
++    let refreshed = gather(state);
++    if let Some(saved) = state.saved.as_mut() {
++        for (key, value) in refreshed.ini {
++            if !kept.contains(&key) {
++                saved.ini.insert(key, value);
++            }
++        }
++    }
++    let keys: Vec<&str> = changed.iter().map(String::as_str).collect();
++    follow(state, Cause::Keys(&keys))
+ }
+ 
+ /// Lists the monitors again when the pending window system differs from the one the list was made
+@@ -251,7 +306,10 @@
+         .map_or(&disk.values, |saved| &saved.ini);
+     let mut edited = IndexMap::new();
+     for (key, value) in &pending.ini {
+-        if !persisted.contains(key.as_str()) || baseline.get(key) != Some(value) {
++        if state.ini_edits.contains_key(key)
++            || !persisted.contains(key.as_str())
++            || baseline.get(key) != Some(value)
++        {
+             edited.insert(key.clone(), value.clone());
+         }
+     }
+@@ -267,6 +325,7 @@
+     // Dropped: a view read in a thread would never arrive.
+     debug_assert_eq!(task.units(), 0);
+     state.saved = Some(gather(state));
++    state.ini_edits.clear();
+     // The files now hold what the window shows.
+     state.settings_unreadable = false;
+     Ok(())
+--- a/launcher-rust/src/ui/play.rs
++++ b/launcher-rust/src/ui/play.rs
+@@ -706,8 +706,9 @@
+     }
+     // The game wrote the saves, the trophies and the patch report, and the runner backed the saves
+     // up before the start: every view of the saves folder follows.
++    let settings = persist::refresh_game_ini(state);
+     let saves = follow(state, Cause::Keys(&["user_dir"]));
+-    let mut tasks = vec![log::scroll_to_end(), saves];
++    let mut tasks = vec![log::scroll_to_end(), saves, settings];
+     if hint.is_some() {
+         // The advice is read in the Support page's log (the Python's `show_log`), and a window hidden for
+         // the game comes back to show it instead of closing.
+--- a/launcher-rust/src/ui/pages/cheats.rs
++++ b/launcher-rust/src/ui/pages/cheats.rs
+@@ -10,6 +10,7 @@
+ use crate::ui::pages::controls::{
+     ini_number, FREE_CAMERA_HINT, SHOULDER_CAMERA_HINT, TARGET_LOCK_HINT,
+ };
++use crate::ui::persist;
+ use crate::ui::theme;
+ use crate::ui::widgets::row::actions;
+ use crate::ui::widgets::{checkbox, row, section};
+@@ -101,6 +102,13 @@
+             changed.push(key);
+         }
+     }
++    persist::record_ini_edits(
++        state,
++        CHEATS
++            .iter()
++            .chain(MULTIPLIERS.iter())
++            .map(|(key, _, _)| *key),
++    );
+     follow(state, Cause::Keys(&changed))
+ }
+ 
+--- a/launcher-rust/tests/ui_play.rs
++++ b/launcher-rust/tests/ui_play.rs
+@@ -354,6 +354,31 @@
+     assert!(click(&state, "PLAY")
+         .iter()
+         .any(|message| matches!(message, Message::Play)));
++}
++
++#[test]
++fn game_exit_reads_back_disabled_health_bars_and_cheats() {
++    let dir = tempfile::tempdir().unwrap();
++    let mut state = ready(
++        dir.path(),
++        &["--lines", "1", "--delay-ms", "150", "--exit", "0"],
++    );
++    set(&mut state, "enemy_health_bar", json!(true));
++    set(&mut state, "cheat_health", json!(true));
++    send(&mut state, Message::Play);
++    let ini = state.paths.ini_path();
++    let written = fs::read_to_string(&ini)
++        .unwrap()
++        .replace("enemy_health_bar=1\n", "enemy_health_bar=0\n")
++        .replace("cheat_health=1\n", "cheat_health=0\n");
++    fs::write(&ini, &written).unwrap();
++    pump(&mut state, BOUND, idle);
++    assert!(!state.store.flag("enemy_health_bar"));
++    assert!(!state.store.flag("cheat_health"));
++    assert!(!spartanport_launcher::ui::persist::dirty(&state));
++    spartanport_launcher::ui::persist::collect(&mut state).unwrap();
++    let saved = fs::read_to_string(ini).unwrap();
++    assert!(saved.contains("enemy_health_bar=0\n") && saved.contains("cheat_health=0\n"));
+ }
+ 
+ #[test]

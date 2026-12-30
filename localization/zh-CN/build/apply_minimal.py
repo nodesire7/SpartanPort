@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tomllib
 
 HERE = Path(__file__).resolve().parent
@@ -106,8 +107,21 @@ fn localization_qr() -> iced::widget::image::Handle {
     # The updater must otherwise be the exact upstream implementation.
     if update.replace(FORK + '/releases', UPSTREAM + '/releases') != original_update:
         raise ValueError('The updater changed beyond its repository address')
+    # User-requested defect fix: explicit Off must not be discarded against a stale baseline.
+    patch = LOCALIZATION / 'patches/toggle-persistence.patch'
+    subprocess.run(['git', 'apply', '--check', str(patch)], cwd=checkout, check=True)
+    subprocess.run(['git', 'apply', str(patch)], cwd=checkout, check=True)
+    test = 'launcher-rust/tests/toggle_persistence.rs'
+    shutil.copyfile(LOCALIZATION / 'tests/toggle_persistence.rs', checkout / test)
+    after = fingerprint(checkout)
+    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    allowed += ['launcher-rust/src/ui/app.rs', 'launcher-rust/src/ui/persist.rs', 'launcher-rust/src/ui/play.rs',
+                'launcher-rust/src/ui/pages/cheats.rs', 'launcher-rust/tests/ui_play.rs', test]
+    if changed != sorted(allowed):
+        raise ValueError(f'Unexpected change outside localization and the requested toggle fix: {changed}')
     report = {'upstream': spec['upstream_commit'], 'version': spec['version'], 'changed_files': changed,
-              'features_changed': False, 'runtime_changed': False, 'defaults_changed': False}
+              'features_changed': False, 'runtime_changed': False, 'defaults_changed': False,
+              'bug_fixes': ['explicit health-bar and cheat Off survives Save', 'in-game Off is read back after exit']}
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
