@@ -79,8 +79,9 @@ jobs:
           python -X utf8 localization-source/localization/zh-CN/build/package_minimal.py --official downloads/spartanport-windows.zip --launcher upstream/launcher-rust/target/release/spartanport-launcher.exe --output dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath dist/spartanport-windows.zip -DestinationPath smoke
-          $result = & smoke/spartanport-windows/SpartanPort.exe --version
-          if ($LASTEXITCODE -or $result -notmatch [regex]::Escape($spec.version)) { throw 'Packaged launcher did not start' }
+          $version = Start-Process -FilePath (Resolve-Path smoke/spartanport-windows/SpartanPort.exe).Path -ArgumentList '--version' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput dist/version.txt -RedirectStandardError dist/version.err.txt
+          $result = Get-Content -LiteralPath dist/version.txt -Raw
+          if ($version.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($result) -or $result -notmatch [regex]::Escape($spec.version)) { throw 'Packaged launcher did not start' }
       - uses: actions/upload-artifact@v4
         with:
           name: spartanport-zh-CN-${{ steps.spec.outputs.version }}
